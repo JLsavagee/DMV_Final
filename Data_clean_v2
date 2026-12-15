@@ -25,8 +25,13 @@
 #   seller_scorecard 1 row per seller  (fulfillment, reviews, revenue at stake)
 # =============================================================================
 
-library(tidyverse)   # dplyr, readr, stringr, tidyr, ggplot2, lubridate (>= 2.0)
-library(lubridate)
+# We load the tidyverse packages one by one instead of library(tidyverse),
+# because tidyverse >= 2.0 also attaches lubridate. All date handling below
+# uses base R (as.POSIXct, as.Date, difftime, format).
+library(dplyr)
+library(readr)
+library(stringr)
+library(ggplot2)
 setwd("/Users/helgeharris/Desktop/DMAV FINAL PROJECT")
 
 customers   <- read_csv("olist_customers_dataset.csv")
@@ -114,18 +119,22 @@ stopifnot(
 
 
 # ---- STEP 2: Clean individual tables and fix data types ---------------------
-# read_csv already parses the timestamps as date-times. as_datetime() makes
-# that explicit without re-parsing. Do NOT use ymd_hms() here: on columns that
-# are already date-times it converts to text first, and every value at exactly
-# midnight (all estimated delivery dates!) fails to parse and becomes NA.
+# read_csv already parses the timestamps as date-times (POSIXct, time zone UTC).
+# as.POSIXct() makes that explicit and keeps the values unchanged. Check that
+# no date was lost: values at exactly midnight (all estimated delivery dates)
+# are the ones that go missing if a date is converted to text and re-parsed.
 orders <- orders %>%
   mutate(across(c(order_purchase_timestamp, order_approved_at,
                   order_delivered_carrier_date, order_delivered_customer_date,
-                  order_estimated_delivery_date), as_datetime),
+                  order_estimated_delivery_date), ~ as.POSIXct(.x, tz = "UTC")),
          order_status = factor(order_status))
 
 order_items <- order_items %>%
-  mutate(shipping_limit_date = as_datetime(shipping_limit_date))
+  mutate(shipping_limit_date = as.POSIXct(shipping_limit_date, tz = "UTC"))
+
+stopifnot(sum(is.na(orders$order_purchase_timestamp)) == 0,
+          sum(is.na(orders$order_estimated_delivery_date)) == 0,
+          sum(is.na(order_items$shipping_limit_date)) == 0)
 
 # Zip code prefixes are labels, not numbers (keep leading zeros)
 customers <- customers %>%
@@ -168,11 +177,11 @@ stopifnot(nrow(products_clean) == nrow(products))
 # ---- STEP 3: Filter the scope -----------------------------------------------
 # The raw data run from Sep 2016 to Oct 2018, but there are very few orders
 # before Jan 2017 and after Aug 2018, so we restrict to Jan 2017 - Aug 2018.
-orders %>% count(month = floor_date(order_purchase_timestamp, "month")) %>% print(n = Inf)
+orders %>% count(month = format(order_purchase_timestamp, "%Y-%m")) %>% print(n = Inf)
 
 orders_scoped <- orders %>%
-  filter(order_purchase_timestamp >= ymd("2017-01-01"),
-         order_purchase_timestamp <  ymd("2018-09-01")) %>%
+  filter(order_purchase_timestamp >= as.POSIXct("2017-01-01", tz = "UTC"),
+         order_purchase_timestamp <  as.POSIXct("2018-09-01", tz = "UTC")) %>%
   mutate(is_delivered = order_status == "delivered",
          is_canceled  = order_status %in% c("canceled", "unavailable"))
 
@@ -260,8 +269,8 @@ orders_full <- orders_full %>%
                                                  order_purchase_timestamp, units = "days")),
                              NA_real_),
     days_late      = if_else(measurable,                       # vs promised date
-                             as.numeric(as_date(order_delivered_customer_date) -
-                                        as_date(order_estimated_delivery_date)),
+                             as.numeric(as.Date(order_delivered_customer_date) -
+                                        as.Date(order_estimated_delivery_date)),
                              NA_real_),
     is_late        = days_late > 0,
     low_review     = review_score <= 2
