@@ -44,7 +44,7 @@ sellers     <- read_csv("olist_sellers_dataset.csv")      # auxiliary, Step 7 on
 raw_counts <- tibble(table = c("order_items", "orders", "reviews", "sellers"),
                      rows  = c(nrow(order_items), nrow(orders), nrow(reviews), nrow(sellers)))
 raw_counts
-stopifnot(raw_counts$rows == c(112650, 99441, 99224, 3095))
+stopifnot(raw_counts$rows == c(112650, 99441, 99224, 3095)) ##safeguard, won't work with external or different data
 
 
 # ---- STEP 1: Check keys and relationships ------------------------------------
@@ -62,7 +62,8 @@ stopifnot(nrow(anti_join(orders, order_items, by = "order_id")) == 775)
 
 # One order can contain items from several sellers. The carrier handover date
 # and the review are recorded per ORDER, so in these orders we cannot tell
-# which seller they belong to.
+# which seller they belong to. This is still relevant for the accepted threshold, because we want to still analyze
+# fulfillment time for these orders, but we can't use these for review evaluation.
 multi_seller_orders <- order_items %>%
   group_by(order_id) %>%
   summarise(n_sellers = n_distinct(seller_id), .groups = "drop") %>%
@@ -76,7 +77,7 @@ order_items %>%
   count(deadlines)                                                    # all 1
 
 # Orders -> reviews: intended one-to-one, but some orders have several reviews
-reviews %>% count(order_id) %>% filter(n > 1) %>% nrow()             # 547 orders
+reviews %>% count(order_id) %>% filter(n > 1) %>% nrow()             # 547 orders. How can one order have multiple reviews?
 anti_join(orders, reviews, by = "order_id") %>% nrow()               # 768 without review
 
 # Referential integrity: every foreign key has a parent row
@@ -161,14 +162,6 @@ orders_scoped %>%
   summarise(handover_before_approval = sum(order_delivered_carrier_date <
                                              order_approved_at, na.rm = TRUE))
 
-# Prices: strongly right-skewed but plausible, so nothing is removed
-summary(order_items$price)
-ggplot(order_items, aes(price)) +
-  geom_histogram(bins = 60, fill = "steelblue") +
-  scale_x_log10() +
-  labs(title = "Item price distribution (log scale)", x = "Price (BRL)", y = "Items") +
-  theme_minimal()
-
 
 # ---- STEP 5: Combine the tables ----------------------------------------------
 # 5a. orders_full: one row per order
@@ -177,7 +170,7 @@ orders_full <- orders_scoped %>%
   mutate(multi_seller = order_id %in% multi_seller_orders$order_id)
 stopifnot(nrow(orders_full) == nrow(orders_scoped))
 
-# 5b. Order-level fulfilment fields
+# 5b. Order-level fulfillment fields
 orders_full <- orders_full %>%
   mutate(
     # Seller leg (scored): purchase -> handover to carrier
@@ -201,7 +194,7 @@ orders_full <- orders_full %>%
                                              as.Date(order_estimated_delivery_date)),
                                 NA_real_),
     is_late           = days_late > 0,
-    low_review        = review_score <= 2
+    low_review        = review_score <= 2 ###check threshold downstream
   )
 
 # 5c. items_full: one row per item. The inner join applies the date window.
